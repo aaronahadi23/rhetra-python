@@ -50,9 +50,9 @@ dev = [
 ]
 
 [project.scripts]
-# Subtask F adds the actual MCP server entry point. Stub for now so
-# `pip install rhetra` exposes the console script name early; the
-# script raises a clear "ships in 0.1.0a2" error.
+# Subtask F: the MCP server entry point. Requires the `mcp` extra
+# (`pip install --pre rhetra[mcp]`) to expose the actual server;
+# without it the script prints a clear remediation message.
 rhetra-mcp = "rhetra._stubs:rhetra_mcp_main"
 
 [project.urls]

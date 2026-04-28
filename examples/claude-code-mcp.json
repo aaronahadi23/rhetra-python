@@ -1,0 +1,14 @@
+{
+  "_comment": "Example mcp.json for Claude Code (Phase 14 / Subtask F).",
+  "_install": "pip install --pre 'rhetra[mcp]' (TestPyPI for now)",
+  "_register": "claude mcp add rhetra rhetra-mcp",
+  "mcpServers": {
+    "rhetra": {
+      "command": "rhetra-mcp",
+      "env": {
+        "RHETRA_API_KEY": "rhetra_org_live_REPLACE_WITH_YOUR_KEY",
+        "RHETRA_BASE_URL": "https://api.rhetra.io"
+      }
+    }
+  }
+}

@@ -1,8 +1,8 @@
-"""Stub entry points for console scripts that ship in later alphas.
+"""Console-script entry-point dispatcher.
 
-`rhetra-mcp` lands in 0.1.0a3 (Subtask F). We register the entry-point
-name now so users who eagerly install 0.1.0a1 don't need to upgrade
-the install metadata when 0.1.0a3 hits — they just upgrade the wheel.
+`rhetra-mcp` is registered here so the import surface stays light when
+users haven't installed the `mcp` extra. We try the real adapter first;
+if `mcp` is not installed we print a clear remediation and exit 2.
 """
 
 from __future__ import annotations
@@ -11,10 +11,14 @@ import sys
 
 
 def rhetra_mcp_main() -> int:
-    print(
-        "rhetra-mcp ships in rhetra 0.1.0a3 (Phase 14 Subtask F).\n"
-        "Upgrade the package when the alpha is published:\n"
-        "  pip install --upgrade --pre rhetra",
-        file=sys.stderr,
-    )
-    return 2
+    try:
+        from .adapters.mcp import rhetra_mcp_main as _real_main
+    except ImportError as e:
+        print(
+            "rhetra-mcp requires the `mcp` extra. Install with:\n"
+            "  pip install --pre 'rhetra[mcp]'\n"
+            f"Underlying import error: {e}",
+            file=sys.stderr,
+        )
+        return 2
+    return _real_main()
