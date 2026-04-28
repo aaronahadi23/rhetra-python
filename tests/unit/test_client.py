@@ -27,6 +27,7 @@ from rhetra.exceptions import (
     HumanReviewRequired,
     RhetraConfigError,
 )
+from rhetra.runtime.precheck import _ForceRemotePrecheck
 
 
 VALID_KEY = "rhetra_org_live_" + "A" * 32
@@ -48,6 +49,9 @@ def _ok_handler(payload: dict[str, Any], status: int = 200):
 
 
 def _make_sync_client(handler) -> Client:
+    """Build a Client that forces remote routing — these tests exercise
+    transport behavior, not the two-tier runtime (covered separately in
+    tests/unit/test_client_runtime.py)."""
     transport = httpx.MockTransport(handler)
     http = HttpClient(
         base_url="https://api.rhetra.io",
@@ -56,7 +60,7 @@ def _make_sync_client(handler) -> Client:
         retries=0,
         transport=transport,
     )
-    return Client(api_key=VALID_KEY, _http=http)
+    return Client(api_key=VALID_KEY, _http=http, precheck=_ForceRemotePrecheck())
 
 
 def _make_async_client(handler) -> AsyncClient:
@@ -68,7 +72,7 @@ def _make_async_client(handler) -> AsyncClient:
         retries=0,
         transport=transport,
     )
-    return AsyncClient(api_key=VALID_KEY, _http=http)
+    return AsyncClient(api_key=VALID_KEY, _http=http, precheck=_ForceRemotePrecheck())
 
 
 # ─── Construction ──────────────────────────────────────────────────────────
@@ -225,7 +229,10 @@ class TestTransportFailures:
             base_url="https://api.rhetra.io", api_key=VALID_KEY,
             user_agent="t", retries=0, transport=transport,
         )
-        client = Client(api_key=VALID_KEY, unavailable_policy="block", _http=http)
+        client = Client(
+            api_key=VALID_KEY, unavailable_policy="block",
+            _http=http, precheck=_ForceRemotePrecheck(),
+        )
         r = client.check(
             actor_id="x", action_type="READ", resource_type="x",
             jurisdiction="x", domains=["x"],
@@ -246,7 +253,10 @@ class TestTransportFailures:
             user_agent="t", retries=0, transport=transport,
         )
         with pytest.warns(UserWarning, match="allow_dev_only"):
-            client = Client(api_key=VALID_KEY, unavailable_policy="allow_dev_only", _http=http)
+            client = Client(
+                api_key=VALID_KEY, unavailable_policy="allow_dev_only",
+                _http=http, precheck=_ForceRemotePrecheck(),
+            )
         with pytest.warns(UserWarning, match="synthetic ALLOW"):
             r = client.check(
                 actor_id="x", action_type="READ", resource_type="x",

@@ -15,12 +15,16 @@ from typing import Any, Awaitable, Callable, TypeVar
 
 from . import __version__
 from ._auth import require_valid_key
+from ._evidence import LocalReceiptBatcher, make_local_receipt
 from ._http import AsyncHttpClient, HttpClient
 from .exceptions import RhetraConfigError, RhetraUnavailableError
+from .runtime import Precheck, PrecheckResult
+from .runtime.local_cache import canonical_hash
 from .types import (
     ActionType,
     CheckRequest,
     CheckResult,
+    Finding,
     UnavailablePolicy,
 )
 
@@ -50,6 +54,70 @@ def _parse_response(payload: dict[str, Any], routing: str = "REMOTE_CHECK") -> C
     payload = dict(payload)  # don't mutate caller's dict
     payload.setdefault("routing", routing)
     return CheckResult.model_validate(payload)
+
+
+def _maybe_finalize_local(
+    pre: PrecheckResult,
+    args: dict[str, Any],
+    batcher: LocalReceiptBatcher,
+    local_only: bool,
+) -> CheckResult | None:
+    """Convert a precheck verdict to a CheckResult when the runtime
+    decided NOT to round-trip. Returns None when REMOTE_CHECK is needed,
+    in which case the caller proceeds with the network call.
+
+    For LOCAL_PASS we mint a LocalReceipt and enqueue it on the batcher
+    so it eventually batch-uploads to /v1/receipts/batch. The receipt id
+    is returned in `local_receipt_id` for tracing.
+    """
+    from .runtime.classifier import classify_tier
+    if pre.routing == "REMOTE_CHECK":
+        return None
+
+    tier = classify_tier(pre.criticality)
+
+    if pre.routing == "LOCAL_HARD_STOP":
+        # No network call. Use the worst finding as the public reason.
+        worst = next(
+            (f for f in pre.findings if f.recommended_gate_action == "HARD_STOP"),
+            pre.findings[0] if pre.findings else None,
+        )
+        return CheckResult(
+            outcome="NEEDS_HUMAN_REVIEW",
+            routing="LOCAL_HARD_STOP",
+            tier=tier,
+            findings=[Finding(
+                code=f.code, severity=f.severity, message=f.message,
+                field_path=f.field_path, sample_redacted=f.sample_redacted,
+                recommended_gate_action=f.recommended_gate_action,
+            ) for f in pre.findings],
+            reason=worst.message if worst else "Local CI hard stop",
+        )
+
+    # LOCAL_PASS — emit local receipt + return ALLOW.
+    receipt = make_local_receipt(
+        actor_id=str(args.get("actor_id") or ""),
+        action_type=str(args.get("action_type") or ""),
+        resource_type=str(args.get("resource_type") or "") or None,
+        criticality_tier=tier,
+        sdk_version=__version__,
+        action_input_hash=canonical_hash(args),
+    )
+    if not local_only:
+        batcher.record(receipt)
+
+    return CheckResult(
+        outcome="ALLOW",
+        routing="LOCAL_PASS",
+        tier=tier,
+        local_receipt_id=receipt.client_local_receipt_id,
+        from_cache=pre.from_cache,
+        findings=[Finding(
+            code=f.code, severity=f.severity, message=f.message,
+            field_path=f.field_path, sample_redacted=f.sample_redacted,
+            recommended_gate_action=f.recommended_gate_action,
+        ) for f in pre.findings],
+    )
 
 
 # ─── Client (sync) ──────────────────────────────────────────────────────────
@@ -85,6 +153,8 @@ class Client:
         connect_timeout_s: float = 5.0,
         retries: int = 2,
         user_agent: str | None = None,
+        precheck: Precheck | None = None,
+        local_only: bool = False,
         _http: HttpClient | None = None,
     ) -> None:
         api_key = api_key or os.environ.get("RHETRA_API_KEY")
@@ -111,6 +181,21 @@ class Client:
             user_agent=user_agent or DEFAULT_USER_AGENT,
         )
         self._closed = False
+
+        # Two-tier runtime — owns the per-process exact + shape caches.
+        # local_only is a test-only escape hatch; production code paths
+        # always allow remote routing.
+        self._precheck = precheck or Precheck()
+        self._local_only = local_only
+
+        # Local receipts batch-upload to /v1/receipts/batch. The batcher
+        # is unaware of HTTP details; we close the loop here.
+        def _upload(payload: list[dict[str, Any]]) -> None:
+            if local_only:
+                return  # tests
+            self._http.post("/v1/receipts/batch", json={"receipts": payload})
+
+        self._batcher = LocalReceiptBatcher(upload=_upload)
 
     # ─── Core check ─────────────────────────────────────────────────────
 
@@ -152,6 +237,15 @@ class Client:
     def _send(self, req: CheckRequest) -> CheckResult:
         if self._closed:
             raise RhetraConfigError("Client.close() has already been called")
+
+        # ─── Two-tier runtime: try to resolve locally first ─────────────
+        args = req.model_dump(exclude_none=True)
+        local = self._precheck.evaluate(args)
+        local_decision = _maybe_finalize_local(local, args, self._batcher, self._local_only)
+        if local_decision is not None:
+            return local_decision
+
+        # Remote round-trip
         try:
             resp = self._http.post("/v1/check", json=_build_request_body(req))
         except RhetraUnavailableError:
@@ -176,7 +270,15 @@ class Client:
                 reason="synthetic ALLOW (allow_dev_only policy; network unavailable)",
             )
 
-        return _parse_response(resp.json())
+        result = _parse_response(resp.json())
+        # Seed the shape cache so future identical-shape calls can resolve
+        # locally without round-tripping.
+        if result.outcome == "ALLOW":
+            self._precheck.record_remote_clear(
+                args, tier=str(local.criticality.effect and result.tier or "MEDIUM"),
+                exposure=local.criticality.exposure,
+            )
+        return result
 
     # ─── Imperative helpers (per doc §5.3) ──────────────────────────────
 
@@ -228,8 +330,12 @@ class Client:
     def close(self) -> None:
         if self._closed:
             return
-        self._http.close()
-        self._closed = True
+        # Drain any buffered receipts before tearing down the HTTP client.
+        try:
+            self._batcher.flush()
+        finally:
+            self._http.close()
+            self._closed = True
 
     def __enter__(self) -> Client:
         return self
@@ -259,6 +365,8 @@ class AsyncClient:
         connect_timeout_s: float = 5.0,
         retries: int = 2,
         user_agent: str | None = None,
+        precheck: Precheck | None = None,
+        local_only: bool = False,
         _http: AsyncHttpClient | None = None,
     ) -> None:
         api_key = api_key or os.environ.get("RHETRA_API_KEY")
@@ -283,6 +391,32 @@ class AsyncClient:
             user_agent=user_agent or DEFAULT_USER_AGENT,
         )
         self._closed = False
+        self._precheck = precheck or Precheck()
+        self._local_only = local_only
+
+        # Sync uploader called from a thread executor inside flush_async.
+        def _upload(payload: list[dict[str, Any]]) -> None:
+            if local_only:
+                return
+            # AsyncClient's batcher uses a synchronous httpx client just
+            # for receipts to avoid blocking the event loop on the hot
+            # path. Receipts are non-evidence; a brief blocking flush
+            # at close() is acceptable.
+            import asyncio
+            try:
+                loop = asyncio.get_running_loop()
+            except RuntimeError:
+                loop = None
+            if loop is not None:
+                # Inside a loop — schedule the async POST.
+                fut = asyncio.run_coroutine_threadsafe(
+                    self._http.post("/v1/receipts/batch", json={"receipts": payload}),
+                    loop,
+                )
+                fut.result(timeout=5.0)
+            # No-loop fallback: drop on floor; tests use local_only.
+
+        self._batcher = LocalReceiptBatcher(upload=_upload)
 
     async def check(
         self,
@@ -317,6 +451,13 @@ class AsyncClient:
     async def _send(self, req: CheckRequest) -> CheckResult:
         if self._closed:
             raise RhetraConfigError("AsyncClient.aclose() has already been called")
+
+        args = req.model_dump(exclude_none=True)
+        local = self._precheck.evaluate(args)
+        local_decision = _maybe_finalize_local(local, args, self._batcher, self._local_only)
+        if local_decision is not None:
+            return local_decision
+
         try:
             resp = await self._http.post("/v1/check", json=_build_request_body(req))
         except RhetraUnavailableError:
@@ -337,7 +478,13 @@ class AsyncClient:
                 reason="synthetic ALLOW (allow_dev_only policy; network unavailable)",
             )
 
-        return _parse_response(resp.json())
+        result = _parse_response(resp.json())
+        if result.outcome == "ALLOW":
+            self._precheck.record_remote_clear(
+                args, tier=str(result.tier or "MEDIUM"),
+                exposure=local.criticality.exposure,
+            )
+        return result
 
     async def aclose(self) -> None:
         if self._closed:
