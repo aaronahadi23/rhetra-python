@@ -1,0 +1,89 @@
+[build-system]
+requires = ["hatchling>=1.18"]
+build-backend = "hatchling.build"
+
+[project]
+name = "rhetra"
+version = "0.1.0a1"
+description = "Rhetra SDK — durable governance for autonomous agents"
+readme = "README.md"
+requires-python = ">=3.10"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+authors = [
+  { name = "Aaron Ahadi", email = "aaron25ahadi@gmail.com" },
+]
+keywords = [
+  "rhetra", "compliance", "governance", "ai-safety", "agents",
+  "ai-compliance", "context-integrity", "decision-log",
+]
+classifiers = [
+  "Development Status :: 3 - Alpha",
+  "Intended Audience :: Developers",
+  "License :: OSI Approved :: Apache Software License",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.10",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Topic :: Software Development :: Libraries :: Python Modules",
+  "Topic :: Security",
+]
+dependencies = [
+  "httpx>=0.27,<1.0",
+  "pydantic>=2.5,<3.0",
+  "opentelemetry-api>=1.20",
+]
+
+[project.optional-dependencies]
+mcp = ["mcp>=1.0"]
+langgraph = ["langgraph>=0.2"]
+dev = [
+  "pytest>=8.0",
+  "pytest-asyncio>=0.23",
+  "pytest-httpx>=0.30",
+  "respx>=0.21",
+  "ruff>=0.5",
+  "mypy>=1.10",
+  "build>=1.2",
+  "twine>=5.0",
+]
+
+[project.scripts]
+# Subtask F adds the actual MCP server entry point. Stub for now so
+# `pip install rhetra` exposes the console script name early; the
+# script raises a clear "ships in 0.1.0a2" error.
+rhetra-mcp = "rhetra._stubs:rhetra_mcp_main"
+
+[project.urls]
+Homepage = "https://rhetra.io"
+Documentation = "https://docs.rhetra.io"
+Issues = "https://github.com/aahadi/rhetra-python/issues"
+Source = "https://github.com/aahadi/rhetra-python"
+
+[tool.hatch.build.targets.wheel]
+packages = ["rhetra"]
+
+[tool.hatch.build.targets.sdist]
+include = ["rhetra/**/*.py", "tests/**/*.py", "README.md", "LICENSE", "pyproject.toml"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+filterwarnings = [
+  "error",
+  "ignore::DeprecationWarning:httpx.*",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "N", "UP", "B", "C4", "SIM"]
+ignore = ["E501"]
+
+[tool.mypy]
+python_version = "3.10"
+strict = true
+ignore_missing_imports = true
