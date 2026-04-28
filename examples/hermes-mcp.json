@@ -1,0 +1,21 @@
+{
+  "_comment": "Hermes MCP config for the Rhetra integration (Phase 14 / Subtask I).",
+  "_install": "pip install --pre 'rhetra[mcp]'  (TestPyPI for the alpha)",
+  "_register": "Add this snippet to Hermes's mcp_config.json under mcpServers.",
+  "_notes": [
+    "Hermes' MCP client (~tools/mcp_tool.py) discovers servers from this file.",
+    "Each Hermes tool call routes through Rhetra BEFORE Hermes' approval system runs.",
+    "If Rhetra blocks, Hermes' approval system never sees the request.",
+    "RHETRA_API_KEY is the rhetra_agt_live_* key minted via",
+    "  scripts/provision-engine-self-key.ts (engine self) or a per-Hermes key."
+  ],
+  "mcpServers": {
+    "rhetra": {
+      "command": "rhetra-mcp",
+      "env": {
+        "RHETRA_API_KEY": "rhetra_agt_live_REPLACE_WITH_HERMES_KEY",
+        "RHETRA_BASE_URL": "https://api.rhetra.io"
+      }
+    }
+  }
+}
