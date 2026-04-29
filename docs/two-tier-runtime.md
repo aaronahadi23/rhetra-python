@@ -94,7 +94,7 @@ print(result.outcome)  # "NEEDS_HUMAN_REVIEW"
 
 Both paths produce a receipt:
 
-- `LOCAL_PASS` → `LocalReceipt` row, batch-uploaded asynchronously to `/v1/receipts/batch`. Failures persist to `~/.rhetra/pending-receipts/` and retry on next flush.
+- `LOCAL_PASS` → `LocalReceipt` row, batch-uploaded asynchronously to `/api/v2/receipts/batch`. Failures persist to `~/.rhetra/pending-receipts/` and retry on next flush.
 - `REMOTE_CHECK` → ContextIntegrityReceipt + DecisionLog, both written synchronously by the gateway. The CheckResult includes `decision_id`, `ci_receipt_id`, and `decision_log_id`.
 
 The audit chain stays whole regardless of routing.

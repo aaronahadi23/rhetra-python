@@ -2,7 +2,7 @@
 
 Every LOCAL_PASS that the runtime resolves produces a LocalReceipt. The
 batcher buffers them in memory, flushes when the buffer reaches
-batch_size or after max_age_seconds, and POSTs to /v1/receipts/batch.
+batch_size or after max_age_seconds, and POSTs to /api/v2/receipts/batch.
 
 If the upload fails, the batcher persists the queue to
 ~/.rhetra/pending-receipts/ and retries on the next flush. Local
@@ -79,7 +79,7 @@ class LocalReceiptBatcher:
     """Thread-safe in-memory buffer + disk-backed retry queue.
 
     Caller supplies the `upload` callable — usually a closure around the
-    Client's HTTP POST to /v1/receipts/batch. The batcher is unaware of
+    Client's HTTP POST to /api/v2/receipts/batch. The batcher is unaware of
     HTTP details so the disk queue is exercisable in tests.
     """
 

@@ -1,7 +1,7 @@
 """Client + AsyncClient — the public API of the Rhetra SDK.
 
 0.1.0a1 ships the remote-only path: every check round-trips to the hosted
-gateway (POST /v1/check). 0.1.0a2 wires the two-tier runtime (local pass
+gateway (POST /api/v2/check). 0.1.0a2 wires the two-tier runtime (local pass
 for LOW-criticality, remote check for material/CRITICAL); the public API
 shape stays the same — only the `routing` field on CheckResult changes.
 """
@@ -67,7 +67,7 @@ def _maybe_finalize_local(
     in which case the caller proceeds with the network call.
 
     For LOCAL_PASS we mint a LocalReceipt and enqueue it on the batcher
-    so it eventually batch-uploads to /v1/receipts/batch. The receipt id
+    so it eventually batch-uploads to /api/v2/receipts/batch. The receipt id
     is returned in `local_receipt_id` for tracing.
     """
     from .runtime.classifier import classify_tier
@@ -188,12 +188,12 @@ class Client:
         self._precheck = precheck or Precheck()
         self._local_only = local_only
 
-        # Local receipts batch-upload to /v1/receipts/batch. The batcher
+        # Local receipts batch-upload to /api/v2/receipts/batch. The batcher
         # is unaware of HTTP details; we close the loop here.
         def _upload(payload: list[dict[str, Any]]) -> None:
             if local_only:
                 return  # tests
-            self._http.post("/v1/receipts/batch", json={"receipts": payload})
+            self._http.post("/api/v2/receipts/batch", json={"receipts": payload})
 
         self._batcher = LocalReceiptBatcher(upload=_upload)
 
@@ -247,7 +247,7 @@ class Client:
 
         # Remote round-trip
         try:
-            resp = self._http.post("/v1/check", json=_build_request_body(req))
+            resp = self._http.post("/api/v2/check", json=_build_request_body(req))
         except RhetraUnavailableError:
             if self.unavailable_policy == "raise":
                 raise
@@ -410,7 +410,7 @@ class AsyncClient:
             if loop is not None:
                 # Inside a loop — schedule the async POST.
                 fut = asyncio.run_coroutine_threadsafe(
-                    self._http.post("/v1/receipts/batch", json={"receipts": payload}),
+                    self._http.post("/api/v2/receipts/batch", json={"receipts": payload}),
                     loop,
                 )
                 fut.result(timeout=5.0)
@@ -459,7 +459,7 @@ class AsyncClient:
             return local_decision
 
         try:
-            resp = await self._http.post("/v1/check", json=_build_request_body(req))
+            resp = await self._http.post("/api/v2/check", json=_build_request_body(req))
         except RhetraUnavailableError:
             if self.unavailable_policy == "raise":
                 raise

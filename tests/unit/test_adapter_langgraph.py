@@ -28,10 +28,10 @@ VALID_KEY = "rhetra_org_live_" + "A" * 32
 
 def _client_returning(payload: dict[str, Any]) -> Client:
     """Build a Client whose mocked transport returns `payload` from
-    POST /v1/check. Forces remote routing so the LangGraph guard's
+    POST /api/v2/check. Forces remote routing so the LangGraph guard's
     behavior is observable."""
     def handler(req: httpx.Request) -> httpx.Response:
-        if req.url.path == "/v1/check":
+        if req.url.path == "/api/v2/check":
             return httpx.Response(200, json=payload)
         return httpx.Response(404)
 

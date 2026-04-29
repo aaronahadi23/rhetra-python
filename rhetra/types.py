@@ -26,7 +26,7 @@ ActionType = Literal[
 CanonicalOutcome = Literal[
     "ALLOW", "BLOCK", "MODIFY", "INDETERMINATE", "DATA_GAP", "NEEDS_HUMAN_REVIEW",
 ]
-"""The six outcomes any /v1/check response will land on."""
+"""The six outcomes any /api/v2/check response will land on."""
 
 CriticalityTier = Literal["LOW", "MEDIUM", "HIGH", "CRITICAL"]
 """Action criticality matrix tier — see Phase 14 doc §2.3."""
@@ -112,7 +112,7 @@ class CheckRequest(BaseModel):
 # ─── Response ───────────────────────────────────────────────────────────────
 
 class CheckResult(BaseModel):
-    """The result of a single /v1/check round-trip OR a local-pass.
+    """The result of a single /api/v2/check round-trip OR a local-pass.
 
     The `routing` field tells the caller which path produced this result —
     for local passes, decision_id and ci_receipt_id are None and the
@@ -202,9 +202,9 @@ class CheckResult(BaseModel):
 class LocalReceipt(BaseModel):
     """Evidence row for an action that resolved locally without round-tripping
     to the gateway. Subtask E populates these and batches them to
-    POST /v1/receipts/batch.
+    POST /api/v2/receipts/batch.
 
-    The shape MUST match what the gateway accepts — see routes/v1/receipts.ts
+    The shape MUST match what the gateway accepts — see routes/api/v2/receipts.ts
     on the engine side.
     """
 

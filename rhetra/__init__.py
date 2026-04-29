@@ -8,7 +8,7 @@ from __future__ import annotations
 # __version__ MUST be defined before client.py is imported — client.py
 # imports it back into its module namespace for use in the User-Agent
 # header. Defining it first avoids the circular-import edge case.
-__version__ = "0.1.0a1"
+__version__ = "0.1.0a2"
 
 from .client import AsyncClient, Client
 from .exceptions import (

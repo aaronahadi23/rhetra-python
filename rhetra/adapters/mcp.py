@@ -7,7 +7,7 @@ Two tools:
                         Result returns the canonical wire shape.
 
   • explain_decision  — fetch findings + rationale for a past
-                        decision_id. The full /v1/decisions/<id>
+                        decision_id. The full /api/v2/decisions/<id>
                         endpoint ships in Phase 18; until then this
                         tool returns a structured stub describing why
                         a richer rationale is not yet available.
@@ -143,7 +143,7 @@ async def handle_check_action(client: AsyncClient, arguments: dict[str, Any]) ->
 
 
 async def handle_explain_decision(client: AsyncClient, arguments: dict[str, Any]) -> dict[str, Any]:
-    """Phase 18 wires /v1/decisions/<id>/explain. Until then, tell the
+    """Phase 18 wires /api/v2/decisions/<id>/explain. Until then, tell the
     host what's available right now (the original CheckResult is
     sufficient evidence for any synchronous tracing concern)."""
     decision_id = arguments.get("decision_id")

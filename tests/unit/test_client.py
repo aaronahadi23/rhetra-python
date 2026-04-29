@@ -37,7 +37,7 @@ def _ok_handler(payload: dict[str, Any], status: int = 200):
     """Build an httpx mock handler that asserts the path/method and returns payload."""
 
     def handler(request: httpx.Request) -> httpx.Response:
-        assert request.url.path == "/v1/check"
+        assert request.url.path == "/api/v2/check"
         assert request.method == "POST"
         body = json.loads(request.content.decode("utf-8"))
         # Pydantic emits action_type as upper-case; verify the wire shape
