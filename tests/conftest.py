@@ -28,3 +28,12 @@ def make_mock_transport(
 
 VALID_KEY = "rhetra_org_live_" + "A" * 32
 VALID_AGT_KEY = "rhetra_agt_live_" + "B" * 32
+
+
+def stamp_v2(payload: dict[str, Any]) -> dict[str, Any]:
+    """Ensure the SDK-required wire contract version stamps are present
+    on a test response payload. Phase 14.2 / Slice A added strict
+    api_version validation; pre-14.2 test fixtures didn't carry the
+    stamp. Caller-supplied keys override the defaults so tests that
+    need to exercise version-mismatch behavior still can."""
+    return {"api_version": "v2", "schema_version": "2026-05-01", **payload}

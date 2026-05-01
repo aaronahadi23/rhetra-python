@@ -56,17 +56,40 @@ class HttpClient:
         )
         self._retries = max(0, retries)
 
-    def post(self, path: str, json: dict[str, Any]) -> httpx.Response:
-        return self._request("POST", path, json=json)
+    def post(
+        self,
+        path: str,
+        json: dict[str, Any],
+        *,
+        idempotency_key: str | None = None,
+    ) -> httpx.Response:
+        return self._request("POST", path, idempotency_key=idempotency_key, json=json)
 
     def get(self, path: str, *, params: dict[str, Any] | None = None) -> httpx.Response:
         return self._request("GET", path, params=params)
 
-    def _request(self, method: str, path: str, **kwargs: Any) -> httpx.Response:
+    def _request(
+        self,
+        method: str,
+        path: str,
+        *,
+        idempotency_key: str | None = None,
+        **kwargs: Any,
+    ) -> httpx.Response:
+        # Phase 14.2 / Slice A — same idempotency key flows through every
+        # retry. The engine deduplicates on (orgId, key) within a 5-minute
+        # window, so a flaky network producing N retries still writes
+        # exactly one DecisionLog row.
+        per_request_headers = dict(kwargs.pop("headers", {}) or {})
+        if idempotency_key is not None:
+            per_request_headers["x-rhetra-idempotency-key"] = idempotency_key
+
         last_err: BaseException | None = None
         for attempt in range(self._retries + 1):
             try:
-                resp = self._client.request(method, path, **kwargs)
+                resp = self._client.request(
+                    method, path, headers=per_request_headers, **kwargs,
+                )
             except httpx.RequestError as e:
                 last_err = e
                 if attempt >= self._retries:
@@ -144,17 +167,38 @@ class AsyncHttpClient:
         )
         self._retries = max(0, retries)
 
-    async def post(self, path: str, json: dict[str, Any]) -> httpx.Response:
-        return await self._request("POST", path, json=json)
+    async def post(
+        self,
+        path: str,
+        json: dict[str, Any],
+        *,
+        idempotency_key: str | None = None,
+    ) -> httpx.Response:
+        return await self._request("POST", path, idempotency_key=idempotency_key, json=json)
 
     async def get(self, path: str, *, params: dict[str, Any] | None = None) -> httpx.Response:
         return await self._request("GET", path, params=params)
 
-    async def _request(self, method: str, path: str, **kwargs: Any) -> httpx.Response:
+    async def _request(
+        self,
+        method: str,
+        path: str,
+        *,
+        idempotency_key: str | None = None,
+        **kwargs: Any,
+    ) -> httpx.Response:
+        # Phase 14.2 / Slice A — same idempotency key flows through every
+        # retry; engine dedups on (orgId, key) within 5 minutes.
+        per_request_headers = dict(kwargs.pop("headers", {}) or {})
+        if idempotency_key is not None:
+            per_request_headers["x-rhetra-idempotency-key"] = idempotency_key
+
         last_err: BaseException | None = None
         for attempt in range(self._retries + 1):
             try:
-                resp = await self._client.request(method, path, **kwargs)
+                resp = await self._client.request(
+                    method, path, headers=per_request_headers, **kwargs,
+                )
             except httpx.RequestError as e:
                 last_err = e
                 if attempt >= self._retries:

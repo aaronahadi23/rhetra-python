@@ -7,6 +7,75 @@ it leaves the alpha label. Until then, the alpha label means the wire
 contract may change between releases — see each entry for the breaking-change
 note.
 
+## [0.1.0a3] — 2026-05-01
+
+### Added
+
+- **`guard_action(args=...)` enforceable mode.** Mirrors the TypeScript
+  SDK's `guard()`. When `args` is provided, the context manager yields
+  an `ApprovedAction` instead of a `CheckResult`. On `MODIFY` outcomes
+  the engine's modifications are applied to a copy of `args` and the
+  result is wrapped in a tracked dict. The wrapped block MUST read
+  `approved.args` (e.g. `write_policy(**approved.args)`); if it
+  exits without doing so on a `MODIFY` outcome, the SDK raises
+  `RhetraMutationBypassed`. Backward-compatible: `guard_action(...)`
+  without `args` still yields the `CheckResult` unchanged.
+- **`X-Rhetra-Idempotency-Key` header on every check.** The SDK
+  generates a UUIDv4 by default; pass `idempotency_key=` to pin a key
+  for a logical retry. The same key flows through every retry attempt
+  inside `HttpClient`, so a flaky network produces exactly one
+  `DecisionLog` row regardless of attempt count. Engine deduplicates
+  on `(orgId, key)` within a 5-minute window
+  (rhetra-compliance commit `f7e0027`).
+- **Wire contract version validation.** Every response is checked for
+  `api_version == "v2"`. Unknown or missing version raises the new
+  `RhetraVersionMismatch` exception. Bumping the engine major version
+  forces an SDK upgrade before consumers receive new shapes.
+- **New exports:** `ApprovedAction`, `RhetraMutationBypassed`,
+  `RhetraVersionMismatch`, `RHETRA_API_VERSION`,
+  `RHETRA_SCHEMA_VERSION`.
+- **Test fixtures:** copies of the engine's six canonical-outcome
+  fixtures at `tests/fixtures/{allow,block,modify,data_gap,
+  needs_human_review,indeterminate}.json`. Source of truth lives at
+  `rhetra-compliance/fixtures/` with a drift-check test;
+  rhetra-python keeps a static copy. Update both manually if the
+  shape evolves.
+
+### Changed
+
+- `CheckResult` gains optional `api_version` and `schema_version`
+  fields surfaced from the engine response. Pre-existing fields are
+  unchanged.
+- `Client.check()` and `AsyncClient.check()` accept a new
+  `idempotency_key` kwarg (optional; UUIDv4 default).
+- `HttpClient.post()` and `AsyncHttpClient.post()` accept an
+  `idempotency_key` kwarg that sends the header on the initial
+  request and on every retry.
+
+### Internal
+
+- Test handlers across `tests/unit/` and `tests/integration/` updated
+  to stamp `api_version` + `schema_version` on every mocked response
+  via the new `tests.conftest.stamp_v2()` helper. Tests that need
+  to exercise version-mismatch behavior can override the stamps in
+  the payload.
+
+### Migration
+
+If you call `client.check(...)` directly: no change required. The
+default UUIDv4 idempotency key is generated automatically; the SDK
+still returns a `CheckResult`.
+
+If you use `guard_action(...)` in advisory mode: no change required.
+The yielded value is still a `CheckResult` when `args` is omitted.
+
+If you want enforceable mutation tracking, opt in:
+
+```python
+with client.guard_action(args=action_args, **check_kwargs) as approved:
+    write_policy(**approved.args)  # MUST read approved.args
+```
+
 ## [0.1.0a2] — 2026-04-29
 
 ### Changed (BREAKING — URL contract)

@@ -34,7 +34,13 @@ VALID_KEY = "rhetra_org_live_" + "A" * 32
 
 
 def _ok_handler(payload: dict[str, Any], status: int = 200):
-    """Build an httpx mock handler that asserts the path/method and returns payload."""
+    """Build an httpx mock handler that asserts the path/method and returns payload.
+
+    Phase 14.2 / Slice A — auto-stamps api_version + schema_version on
+    every response so the SDK's strict version check passes. Tests that
+    need to exercise version-mismatch behavior pass an explicit
+    api_version in the payload (overrides the default).
+    """
 
     def handler(request: httpx.Request) -> httpx.Response:
         assert request.url.path == "/api/v2/check"
@@ -43,7 +49,8 @@ def _ok_handler(payload: dict[str, Any], status: int = 200):
         # Pydantic emits action_type as upper-case; verify the wire shape
         # is snake_case.
         assert "actor_id" in body
-        return httpx.Response(status, json=payload)
+        from tests.conftest import stamp_v2
+        return httpx.Response(status, json=stamp_v2(payload))
 
     return handler
 

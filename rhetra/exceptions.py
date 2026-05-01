@@ -116,3 +116,60 @@ class RhetraConfigError(RhetraError):
       • unavailable_policy="allow_dev_only" while RHETRA_ENV=production
       • base_url that is not a valid http(s) URL
     """
+
+
+# ─── Phase 14.2 / Slice A — guard_action enforcement + version contract ─────
+
+class RhetraMutationBypassed(RhetraError):
+    """Raised by ``guard_action`` when the engine returned MODIFY but the
+    caller's body did NOT read ``approved.args``.
+
+    Mechanism: ``guard_action`` wraps ``approved.args`` in a dict
+    subclass that records reads on ``__getitem__`` / ``keys`` / ``items``
+    / ``get`` / iteration. If the wrapped block exits without any of
+    those firing on a MODIFY outcome, the SDK concludes the engine-
+    applied modifications were ignored — the caller used closure-captured
+    originals. That violates the MODIFY contract; the engine returned
+    mutations for a reason, and silently discarding them is exactly what
+    invariant 18 forbids.
+
+    Catching this and retrying without using ``approved.args`` is itself
+    a contract violation. Either honor the modifications or treat the
+    decision as a BLOCK and surface it to a human.
+    """
+
+    def __init__(self, result: CheckResult, message: str | None = None) -> None:
+        self.result = result
+        super().__init__(
+            message
+            or (
+                "Rhetra: MODIFY decision required reading approved.args, but "
+                "the guard_action block exited without touching it. The "
+                "engine-applied modifications were ignored. See decision_id="
+                f"{result.decision_id}"
+            )
+        )
+
+    @property
+    def decision_id(self) -> str | None:
+        return self.result.decision_id
+
+
+class RhetraVersionMismatch(RhetraError):
+    """Raised when the engine response carries an ``api_version`` the SDK
+    build does not understand.
+
+    The SDK refuses to interpret responses from a surface it wasn't
+    built for. Bumping the engine major forces an SDK upgrade before
+    consumers receive new shapes — the version stamp is the wire
+    contract the SDK validates on every response.
+    """
+
+    def __init__(self, received_version: str, supported_version: str) -> None:
+        self.received_version = received_version
+        self.supported_version = supported_version
+        super().__init__(
+            f'Rhetra: SDK supports api_version="{supported_version}" but '
+            f'engine returned api_version="{received_version}". Upgrade '
+            f"the SDK or pin a compatible engine version."
+        )

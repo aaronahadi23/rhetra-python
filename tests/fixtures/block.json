@@ -1,0 +1,33 @@
+{
+  "_fixture": {
+    "name": "block",
+    "status": 200,
+    "generated_by": "tests/fixtures/generate.test.ts",
+    "normalized": [
+      "decision_id",
+      "elapsed_ms",
+      "corpus_snapshot_hash",
+      "proof_url"
+    ]
+  },
+  "outcome": "BLOCK",
+  "decision_id": "00000000-0000-0000-0000-000000000000",
+  "ci_receipt_id": "rcpt_fixture",
+  "decision_log_id": "dlog_fixture",
+  "ci_intervention": "PROCEED",
+  "tier": "MEDIUM",
+  "routing_recommendation": "LOCAL_WITH_SHAPE_CACHE",
+  "findings": [],
+  "context_requests": [],
+  "modifications": [],
+  "disclosures": [],
+  "escalation_reason": null,
+  "explanation": "Disclosure not permitted: not a TPO purpose, no authorization on file",
+  "corpus_snapshot_hash": "snap_fixture",
+  "evidence_status": "DURABLE_UNANCHORED",
+  "proof_url": "/api/v2/decisions/dlog_fixture/proof",
+  "client_local_receipt_id": "lrcpt_fixture",
+  "elapsed_ms": 0,
+  "api_version": "v2",
+  "schema_version": "2026-05-01"
+}
