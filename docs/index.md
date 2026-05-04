@@ -11,7 +11,7 @@ Rhetra is a durable-governance layer for autonomous agents. Every agent action e
 - **[Outcome semantics](reference/outcomes.md)** — what each of the canonical six means and how to handle.
 - **[Action types reference](reference/action-types.md)** — full enumeration; verb / resource / criticality matrix.
 - **[Authentication](authentication.md)** — opaque keys, scope, environment, rotation.
-- **[API reference](reference/api.md)** — `/v1/check`, `/v1/classify`, `/v1/receipts/batch`, `/v1/api-keys`.
+- **[API reference](reference/api.md)** — `/api/v2/check`, `/api/v2/classify`, `/api/v2/receipts/batch`, `/api/v2/api-keys`.
 - **Adapters** — [LangGraph](adapters/langgraph.md), [MCP](adapters/mcp.md), [OpenClaw](adapters/openclaw.md).
 - **[Internal customer case studies](case-studies.md)** — Hermes, Claude Code (engine self-governance), OpenClaw.
 

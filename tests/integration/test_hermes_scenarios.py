@@ -38,9 +38,14 @@ def _client(handler) -> Client:
 
 def _client_force_remote(payload: dict[str, Any], status: int = 200) -> Client:
     """Force REMOTE_CHECK so we can simulate gateway responses for
-    scenarios that should round-trip."""
+    scenarios that should round-trip.
+
+    Phase 14.2 / Slice A — auto-stamps api_version on every response.
+    """
+    from tests.conftest import stamp_v2
+    stamped = stamp_v2(payload)
     def handler(req: httpx.Request) -> httpx.Response:
-        return httpx.Response(status, json=payload)
+        return httpx.Response(status, json=stamped)
 
     transport = httpx.MockTransport(handler)
     http = HttpClient(

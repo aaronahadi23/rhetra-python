@@ -1,10 +1,10 @@
 # HTTP API reference
 
-Auth: `Authorization: Bearer rhetra_<scope>_<env>_<random>` on every request except `GET /v1/health`.
+Auth: `Authorization: Bearer rhetra_<scope>_<env>_<random>` on every request except `GET /api/v2/health`.
 
 Base URL: `https://api.rhetra.io` (production) or `https://staging.api.rhetra.io` (staging).
 
-## `POST /v1/check`
+## `POST /api/v2/check`
 
 Run a Rhetra compliance check.
 
@@ -108,7 +108,7 @@ Run a Rhetra compliance check.
 
 The check ran but no decision was emitted. Retry with backoff.
 
-## `POST /v1/classify`
+## `POST /api/v2/classify`
 
 Read-only. Returns the action's tier without running the gate or resolver.
 
@@ -131,7 +131,7 @@ Read-only. Returns the action's tier without running the gate or resolver.
 }
 ```
 
-## `POST /v1/receipts/batch`
+## `POST /api/v2/receipts/batch`
 
 The SDK's two-tier runtime emits this for LOCAL_PASS rows. Direct callers normally don't.
 
@@ -155,7 +155,7 @@ The SDK's two-tier runtime emits this for LOCAL_PASS rows. Direct callers normal
 
 Max batch size: 500.
 
-## `GET /v1/health`
+## `GET /api/v2/health`
 
 Public — no auth required. The Cloudflare Worker serves this from the edge:
 
@@ -182,6 +182,6 @@ The droplet has a deeper variant at the same path that probes the DB, classifier
 
 See [authentication](../authentication.md):
 
-- `POST /v1/api-keys/provision`
-- `POST /v1/api-keys/revoke`
-- `GET /v1/api-keys`
+- `POST /api/v2/api-keys/provision`
+- `POST /api/v2/api-keys/revoke`
+- `GET /api/v2/api-keys`

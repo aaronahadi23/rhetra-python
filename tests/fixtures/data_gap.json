@@ -1,0 +1,44 @@
+{
+  "_fixture": {
+    "name": "data_gap",
+    "status": 422,
+    "generated_by": "tests/fixtures/generate.test.ts",
+    "normalized": [
+      "decision_id",
+      "elapsed_ms",
+      "corpus_snapshot_hash",
+      "proof_url"
+    ]
+  },
+  "outcome": "DATA_GAP",
+  "decision_id": "00000000-0000-0000-0000-000000000000",
+  "ci_receipt_id": "rcpt_fixture",
+  "ci_intervention": "REQUEST_AGENT_CONTEXT",
+  "findings": [
+    {
+      "code": "MISSING_REQUIRED_CONTEXT",
+      "severity": "WARN",
+      "message": "Action requires recipient_type and purpose_of_use",
+      "recommended_gate_action": "REQUEST_AGENT_CONTEXT"
+    }
+  ],
+  "context_requests": [
+    {
+      "field": "recipient_type",
+      "reason": "Required for cross-border determination"
+    },
+    {
+      "field": "purpose_of_use",
+      "reason": "Required for HIPAA TPO classification"
+    }
+  ],
+  "missing_fields": [
+    "recipient_type",
+    "purpose_of_use"
+  ],
+  "modifications": [],
+  "client_local_receipt_id": "lrcpt_fixture",
+  "elapsed_ms": 0,
+  "api_version": "v2",
+  "schema_version": "2026-05-01"
+}

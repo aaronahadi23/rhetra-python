@@ -6,7 +6,7 @@ Given a structured action, decide whether to:
                        LOW-tier action; refuse without a network call.
                        (Example: SSN in payload on EXPORT, even
                        though the criticality matrix says LOW.)
-  • REMOTE_CHECK     — round-trip to /v1/check.
+  • REMOTE_CHECK     — round-trip to /api/v2/check.
 
 This is the function that gives the SDK its sub-5ms p95 on most actions.
 The decision logic is intentionally simple — when in doubt, route remote.

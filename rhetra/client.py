@@ -1,7 +1,7 @@
 """Client + AsyncClient — the public API of the Rhetra SDK.
 
 0.1.0a1 ships the remote-only path: every check round-trips to the hosted
-gateway (POST /v1/check). 0.1.0a2 wires the two-tier runtime (local pass
+gateway (POST /api/v2/check). 0.1.0a2 wires the two-tier runtime (local pass
 for LOW-criticality, remote check for material/CRITICAL); the public API
 shape stays the same — only the `routing` field on CheckResult changes.
 """
@@ -11,21 +11,31 @@ from __future__ import annotations
 import contextlib
 import functools
 import os
+import uuid
 from typing import Any, Awaitable, Callable, TypeVar
 
 from . import __version__
 from ._auth import require_valid_key
 from ._evidence import LocalReceiptBatcher, make_local_receipt
 from ._http import AsyncHttpClient, HttpClient
-from .exceptions import RhetraConfigError, RhetraUnavailableError
+from .exceptions import (
+    RhetraConfigError,
+    RhetraMutationBypassed,
+    RhetraUnavailableError,
+    RhetraVersionMismatch,
+)
 from .runtime import Precheck, PrecheckResult
 from .runtime.local_cache import canonical_hash
 from .types import (
     ActionType,
+    ApprovedAction,
     CheckRequest,
     CheckResult,
     Finding,
+    Modification,
+    RHETRA_API_VERSION,
     UnavailablePolicy,
+    _TrackedArgs,
 )
 
 DEFAULT_BASE_URL = "https://api.rhetra.io"
@@ -52,8 +62,62 @@ def _build_request_body(req: CheckRequest) -> dict[str, Any]:
 
 def _parse_response(payload: dict[str, Any], routing: str = "REMOTE_CHECK") -> CheckResult:
     payload = dict(payload)  # don't mutate caller's dict
+    # Phase 14.2 / Slice A — refuse to interpret responses from a wire
+    # version the SDK wasn't built for. The server-side stamp landed in
+    # rhetra-compliance commit f7e0027 (Subtask A4). Missing field is
+    # also a mismatch — pre-14.2 servers won't carry the stamp at all.
+    received_version = payload.get("api_version")
+    if received_version != RHETRA_API_VERSION:
+        raise RhetraVersionMismatch(
+            received_version=str(received_version) if received_version else "<missing>",
+            supported_version=RHETRA_API_VERSION,
+        )
     payload.setdefault("routing", routing)
     return CheckResult.model_validate(payload)
+
+
+def _generate_idempotency_key() -> str:
+    """Default UUIDv4 generator. Each check() call gets a fresh key
+    unless the caller pins one to dedup a logical retry."""
+    return str(uuid.uuid4())
+
+
+def _apply_modifications(
+    args: dict[str, Any],
+    modifications: list[Modification],
+) -> dict[str, Any]:
+    """Apply the engine's modifications array to a copy of args.
+
+    Documented ops (REDACT_PII, SET, REMOVE, APPEND) are handled
+    inline; unknown ops emit a warning and leave args unchanged so
+    future-engine instructions are visible rather than silently
+    dropped. Callers that need bespoke handling can inspect
+    ``approved.modifications`` directly.
+    """
+    out: dict[str, Any] = dict(args)
+    for m in modifications:
+        if m.op == "REDACT_PII":
+            out.pop(m.field, None)
+        elif m.op == "REMOVE":
+            out.pop(m.field, None)
+        elif m.op == "SET":
+            out[m.field] = m.value
+        elif m.op == "APPEND":
+            cur = out.get(m.field)
+            if isinstance(cur, list):
+                cur.append(m.value)
+            elif cur is None:
+                out[m.field] = [m.value]
+            else:
+                out[m.field] = [cur, m.value]
+        else:
+            import warnings
+            warnings.warn(
+                f"[rhetra/sdk] unknown modification op {m.op!r} for "
+                f"field {m.field!r}; leaving args unchanged",
+                stacklevel=3,
+            )
+    return out
 
 
 def _maybe_finalize_local(
@@ -67,7 +131,7 @@ def _maybe_finalize_local(
     in which case the caller proceeds with the network call.
 
     For LOCAL_PASS we mint a LocalReceipt and enqueue it on the batcher
-    so it eventually batch-uploads to /v1/receipts/batch. The receipt id
+    so it eventually batch-uploads to /api/v2/receipts/batch. The receipt id
     is returned in `local_receipt_id` for tracing.
     """
     from .runtime.classifier import classify_tier
@@ -188,12 +252,12 @@ class Client:
         self._precheck = precheck or Precheck()
         self._local_only = local_only
 
-        # Local receipts batch-upload to /v1/receipts/batch. The batcher
+        # Local receipts batch-upload to /api/v2/receipts/batch. The batcher
         # is unaware of HTTP details; we close the loop here.
         def _upload(payload: list[dict[str, Any]]) -> None:
             if local_only:
                 return  # tests
-            self._http.post("/v1/receipts/batch", json={"receipts": payload})
+            self._http.post("/api/v2/receipts/batch", json={"receipts": payload})
 
         self._batcher = LocalReceiptBatcher(upload=_upload)
 
@@ -213,11 +277,17 @@ class Client:
         organization_id: str | None = None,
         workflow_id: str | None = None,
         client_local_receipt_id: str | None = None,
+        idempotency_key: str | None = None,
     ) -> CheckResult:
         """Run a check against the hosted gateway and return the result.
 
         Returns a :class:`CheckResult`. Use :meth:`CheckResult.enforce` to
         convert non-actionable outcomes to exceptions.
+
+        Phase 14.2 / Slice A — every remote round-trip carries an
+        ``X-Rhetra-Idempotency-Key`` header. By default the SDK generates
+        a fresh UUIDv4 per call; callers may pin a key to dedup a logical
+        operation across retries.
         """
         req = CheckRequest(
             actor_id=actor_id,
@@ -232,9 +302,14 @@ class Client:
             workflow_id=workflow_id,
             client_local_receipt_id=client_local_receipt_id,
         )
-        return self._send(req)
+        return self._send(req, idempotency_key=idempotency_key)
 
-    def _send(self, req: CheckRequest) -> CheckResult:
+    def _send(
+        self,
+        req: CheckRequest,
+        *,
+        idempotency_key: str | None = None,
+    ) -> CheckResult:
         if self._closed:
             raise RhetraConfigError("Client.close() has already been called")
 
@@ -245,9 +320,17 @@ class Client:
         if local_decision is not None:
             return local_decision
 
-        # Remote round-trip
+        # Remote round-trip — generate idempotency key if caller didn't
+        # pin one. The same key flows through every retry inside
+        # HttpClient._request, so a flaky network produces exactly one
+        # DecisionLog row regardless of attempt count.
+        idem = idempotency_key or _generate_idempotency_key()
         try:
-            resp = self._http.post("/v1/check", json=_build_request_body(req))
+            resp = self._http.post(
+                "/api/v2/check",
+                json=_build_request_body(req),
+                idempotency_key=idem,
+            )
         except RhetraUnavailableError:
             if self.unavailable_policy == "raise":
                 raise
@@ -284,13 +367,65 @@ class Client:
 
     @contextlib.contextmanager
     def guard_action(
-        self, **check_kwargs: Any,
+        self,
+        *,
+        args: dict[str, Any] | None = None,
+        idempotency_key: str | None = None,
+        **check_kwargs: Any,
     ):
-        """Context manager: raises before the wrapped block runs if the
-        outcome is not ALLOW or MODIFY."""
-        result = self.check(**check_kwargs)
-        result.enforce()
-        yield result
+        """Context manager that wraps an action with a Rhetra check.
+
+        Two modes — both raise on non-approved outcomes (BLOCK,
+        DATA_GAP, NEEDS_HUMAN_REVIEW, INDETERMINATE):
+
+        **Advisory mode** (no ``args`` provided) — yields the
+        :class:`CheckResult`. Backward-compatible with 0.1.0a2.
+
+        **Enforceable mode** (``args`` provided) — yields an
+        :class:`ApprovedAction`. On MODIFY, engine modifications are
+        applied to a copy of ``args`` and the result is wrapped in a
+        tracked dict. The wrapped block MUST read ``approved.args``
+        (e.g. ``write_policy(**approved.args)``) so the SDK can confirm
+        modifications were honored. If the block exits without reading
+        ``approved.args`` on a MODIFY outcome, the SDK raises
+        :class:`RhetraMutationBypassed`.
+
+        Idempotency: a fresh UUIDv4 key is generated per call by
+        default; pass ``idempotency_key`` to pin one for retries.
+        """
+        result = self.check(idempotency_key=idempotency_key, **check_kwargs)
+        result.enforce()  # raises BlockedError / DataGapError / etc.
+
+        if args is None:
+            # Backward-compatible advisory mode.
+            yield result
+            return
+
+        # Enforceable mode — build ApprovedAction, with proxy on MODIFY.
+        if result.outcome == "MODIFY":
+            modified = _apply_modifications(args, list(result.modifications))
+            tracker: dict[str, bool] = {"accessed": False}
+            tracked = _TrackedArgs(modified, tracker)
+            approved = ApprovedAction(
+                decision_id=result.decision_id,
+                outcome="MODIFY",
+                args=tracked,
+                modifications=list(result.modifications),
+                decision=result,
+            )
+            yield approved
+            if not tracker["accessed"]:
+                raise RhetraMutationBypassed(result)
+        else:
+            # ALLOW — args pass through unchanged; no mutations to honor.
+            approved = ApprovedAction(
+                decision_id=result.decision_id,
+                outcome="ALLOW",
+                args=dict(args),
+                modifications=[],
+                decision=result,
+            )
+            yield approved
 
     def guard(self, **default_kwargs: Any) -> Callable[[F], F]:
         """Decorator factory: wraps a function with a check. The wrapped
@@ -410,7 +545,7 @@ class AsyncClient:
             if loop is not None:
                 # Inside a loop — schedule the async POST.
                 fut = asyncio.run_coroutine_threadsafe(
-                    self._http.post("/v1/receipts/batch", json={"receipts": payload}),
+                    self._http.post("/api/v2/receipts/batch", json={"receipts": payload}),
                     loop,
                 )
                 fut.result(timeout=5.0)
@@ -432,6 +567,7 @@ class AsyncClient:
         organization_id: str | None = None,
         workflow_id: str | None = None,
         client_local_receipt_id: str | None = None,
+        idempotency_key: str | None = None,
     ) -> CheckResult:
         req = CheckRequest(
             actor_id=actor_id,
@@ -446,9 +582,14 @@ class AsyncClient:
             workflow_id=workflow_id,
             client_local_receipt_id=client_local_receipt_id,
         )
-        return await self._send(req)
+        return await self._send(req, idempotency_key=idempotency_key)
 
-    async def _send(self, req: CheckRequest) -> CheckResult:
+    async def _send(
+        self,
+        req: CheckRequest,
+        *,
+        idempotency_key: str | None = None,
+    ) -> CheckResult:
         if self._closed:
             raise RhetraConfigError("AsyncClient.aclose() has already been called")
 
@@ -458,8 +599,13 @@ class AsyncClient:
         if local_decision is not None:
             return local_decision
 
+        idem = idempotency_key or _generate_idempotency_key()
         try:
-            resp = await self._http.post("/v1/check", json=_build_request_body(req))
+            resp = await self._http.post(
+                "/api/v2/check",
+                json=_build_request_body(req),
+                idempotency_key=idem,
+            )
         except RhetraUnavailableError:
             if self.unavailable_policy == "raise":
                 raise

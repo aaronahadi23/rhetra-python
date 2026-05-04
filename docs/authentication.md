@@ -44,7 +44,7 @@ In Phase 14, Aaron mints keys directly via `scripts/provision-bootstrap-key.ts` 
 
 ```bash
 # One-time: mint the first org-level key.
-curl -X POST https://api.rhetra.io/v1/api-keys/provision \
+curl -X POST https://api.rhetra.io/api/v2/api-keys/provision \
   -H "Authorization: Bearer $MASTER_API_KEY" \
   -H "content-type: application/json" \
   -d '{
@@ -58,7 +58,7 @@ curl -X POST https://api.rhetra.io/v1/api-keys/provision \
 #             "warning": "The raw key is returned ONCE. Store it now; ..." }
 
 # After that, mint agent-level keys with the org key:
-curl -X POST https://api.rhetra.io/v1/api-keys/provision \
+curl -X POST https://api.rhetra.io/api/v2/api-keys/provision \
   -H "Authorization: Bearer $ORG_KEY" \
   -d '{
     "organization_id": "org_xxx",
@@ -72,7 +72,7 @@ curl -X POST https://api.rhetra.io/v1/api-keys/provision \
 ## Revocation
 
 ```bash
-curl -X POST https://api.rhetra.io/v1/api-keys/revoke \
+curl -X POST https://api.rhetra.io/api/v2/api-keys/revoke \
   -H "Authorization: Bearer $ORG_KEY" \
   -d '{"key_id": "key_xxx"}'
 ```
@@ -82,7 +82,7 @@ Revocation propagates within 5 minutes (per-process cache TTL). For instant revo
 ## Listing
 
 ```bash
-curl https://api.rhetra.io/v1/api-keys \
+curl https://api.rhetra.io/api/v2/api-keys \
   -H "Authorization: Bearer $ORG_KEY"
 ```
 
@@ -94,7 +94,7 @@ There's no built-in rotation primitive yet — provision a new key, deploy it, t
 
 ```bash
 # 1. New key
-NEW_KEY=$(curl -s -X POST https://api.rhetra.io/v1/api-keys/provision \
+NEW_KEY=$(curl -s -X POST https://api.rhetra.io/api/v2/api-keys/provision \
   -H "Authorization: Bearer $ORG_KEY" \
   -d '{"organization_id":"org_x","prefix":"agt","environment":"live","actor_id":"hermes-prod"}' \
   | jq -r '.api_key.raw')
@@ -102,7 +102,7 @@ NEW_KEY=$(curl -s -X POST https://api.rhetra.io/v1/api-keys/provision \
 # 2. Deploy NEW_KEY to your environment
 
 # 3. Revoke the old key
-curl -X POST https://api.rhetra.io/v1/api-keys/revoke \
+curl -X POST https://api.rhetra.io/api/v2/api-keys/revoke \
   -H "Authorization: Bearer $ORG_KEY" \
   -d "{\"key_id\":\"$OLD_KEY_ID\"}"
 ```

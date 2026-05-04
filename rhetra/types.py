@@ -11,9 +11,21 @@ time and serialize cleanly to/from snake_case JSON over the wire.
 
 from __future__ import annotations
 
+from dataclasses import dataclass, field
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
+
+# ─── Wire contract version ──────────────────────────────────────────────────
+
+RHETRA_API_VERSION = "v2"
+"""SDK build pins the major API version. Engine responses with a
+different api_version (or missing it) raise RhetraVersionMismatch."""
+
+RHETRA_SCHEMA_VERSION = "2026-05-01"
+"""SDK build pins the response schema version. Informational; the
+engine's schema_version is recorded on CheckResult but is NOT validated
+strictly — only the major api_version triggers a version mismatch."""
 
 # ─── Enums (as Literal types — Pydantic validates the value set) ────────────
 
@@ -26,7 +38,7 @@ ActionType = Literal[
 CanonicalOutcome = Literal[
     "ALLOW", "BLOCK", "MODIFY", "INDETERMINATE", "DATA_GAP", "NEEDS_HUMAN_REVIEW",
 ]
-"""The six outcomes any /v1/check response will land on."""
+"""The six outcomes any /api/v2/check response will land on."""
 
 CriticalityTier = Literal["LOW", "MEDIUM", "HIGH", "CRITICAL"]
 """Action criticality matrix tier — see Phase 14 doc §2.3."""
@@ -69,19 +81,28 @@ class ContextRequest(BaseModel):
 
 
 class Modification(BaseModel):
-    """A modification the resolver suggests applying before the action proceeds.
-    The SDK never auto-applies; the caller decides whether to accept.
+    """A structured modification the engine returned alongside a MODIFY
+    outcome. ``Client.guard_action(args=...)`` applies these to a copy
+    of the caller's args; advisory ``check()`` returns them unchanged so
+    the caller can apply them manually.
 
-    The wire serializes a modification as a free-form string today; richer
-    structured modifications land in 0.1.0a3.
+    Phase 14.2 / Slice A — shape aligns with the engine wire and the
+    TypeScript SDK. Documented ops:
+
+      • ``REDACT_PII`` — strip sensitive fields (delete from args)
+      • ``SET``        — replace ``field`` with ``value``
+      • ``REMOVE``     — delete the field
+      • ``APPEND``     — coerce to list, push ``value``
+
+    Unknown ops are passed through unchanged with a warning.
     """
 
     model_config = ConfigDict(extra="ignore", populate_by_name=True)
 
-    description: str
-    field_path: str | None = None
-    original: str | None = None
-    proposed: str | None = None
+    field: str
+    op: str
+    reason: str | None = None
+    value: Any | None = None
 
 
 # ─── Request ────────────────────────────────────────────────────────────────
@@ -112,7 +133,7 @@ class CheckRequest(BaseModel):
 # ─── Response ───────────────────────────────────────────────────────────────
 
 class CheckResult(BaseModel):
-    """The result of a single /v1/check round-trip OR a local-pass.
+    """The result of a single /api/v2/check round-trip OR a local-pass.
 
     The `routing` field tells the caller which path produced this result —
     for local passes, decision_id and ci_receipt_id are None and the
@@ -147,6 +168,12 @@ class CheckResult(BaseModel):
     client_local_receipt_id: str | None = None
     elapsed_ms: int | None = None
     from_cache: bool = False
+
+    # Phase 14.2 / Slice A — wire contract version stamps. The SDK pins
+    # api_version; schema_version is surfaced for callers but not
+    # strictly validated.
+    api_version: str | None = None
+    schema_version: str | None = None
 
     # ─── Convenience helpers ──────────────────────────────────────────
 
@@ -202,9 +229,9 @@ class CheckResult(BaseModel):
 class LocalReceipt(BaseModel):
     """Evidence row for an action that resolved locally without round-tripping
     to the gateway. Subtask E populates these and batches them to
-    POST /v1/receipts/batch.
+    POST /api/v2/receipts/batch.
 
-    The shape MUST match what the gateway accepts — see routes/v1/receipts.ts
+    The shape MUST match what the gateway accepts — see routes/api/v2/receipts.ts
     on the engine side.
     """
 
@@ -220,3 +247,84 @@ class LocalReceipt(BaseModel):
     sdk_version: str
     action_input_hash: str
     occurred_at: str  # ISO-8601 UTC timestamp
+
+
+# ─── Phase 14.2 / Slice A — guard_action enforcement objects ────────────────
+
+class _TrackedArgs(dict[str, Any]):
+    """A dict subclass that records read access on a shared tracker.
+
+    Used by ``Client.guard_action`` on MODIFY outcomes: the caller must
+    read ``approved.args`` to access the engine-modified values; the
+    SDK can detect "execute returned without touching args" by checking
+    the tracker. Writes are blocked — modifications come from the
+    engine, not from the caller writing back into approved.args.
+    """
+
+    __slots__ = ("_tracker",)
+
+    def __init__(self, data: dict[str, Any], tracker: dict[str, bool]) -> None:
+        super().__init__(data)
+        self._tracker = tracker
+
+    def __getitem__(self, key: Any) -> Any:
+        self._tracker["accessed"] = True
+        return super().__getitem__(key)
+
+    def __contains__(self, key: object) -> bool:
+        self._tracker["accessed"] = True
+        return super().__contains__(key)
+
+    def __iter__(self) -> Any:
+        self._tracker["accessed"] = True
+        return super().__iter__()
+
+    def keys(self):  # type: ignore[override]
+        self._tracker["accessed"] = True
+        return super().keys()
+
+    def values(self):  # type: ignore[override]
+        self._tracker["accessed"] = True
+        return super().values()
+
+    def items(self):  # type: ignore[override]
+        self._tracker["accessed"] = True
+        return super().items()
+
+    def get(self, key: Any, default: Any = None) -> Any:  # type: ignore[override]
+        self._tracker["accessed"] = True
+        return super().get(key, default)
+
+    def __setitem__(self, key: Any, value: Any) -> None:
+        # Block writes — args are read-only inside guard_action. Engine
+        # mutations come from result.modifications, not from execute
+        # writing back into approved.args.
+        raise TypeError(
+            "approved.args is read-only inside guard_action. To honor an "
+            "engine-supplied modification, read the modified value via "
+            "approved.args[<field>]; do not write back."
+        )
+
+    def __delitem__(self, key: Any) -> None:
+        raise TypeError("approved.args is read-only inside guard_action.")
+
+
+@dataclass
+class ApprovedAction:
+    """The handle yielded by ``Client.guard_action`` on approved outcomes.
+
+    On ALLOW, ``args`` is the original args dict the caller supplied.
+    On MODIFY, ``args`` is a tracked-dict containing the engine's
+    modifications applied; reading any key flips the bypass tracker so
+    the SDK can confirm the caller actually used the modified values.
+
+    ``modifications`` is the list of engine-supplied modifications (empty
+    on ALLOW). ``decision`` is the underlying CheckResult for callers
+    that need the full payload.
+    """
+
+    decision_id: str | None
+    outcome: Literal["ALLOW", "MODIFY"]
+    args: dict[str, Any]
+    modifications: list["Modification"] = field(default_factory=list)
+    decision: "CheckResult | None" = None

@@ -186,7 +186,7 @@ def assess_criticality(
     )
 
 
-# ─── Tier + routing helpers (parity with routes/v1/_shared.ts) ─────────────
+# ─── Tier + routing helpers (parity with routes/api/v2/_shared.ts) ─────────────
 
 def classify_tier(criticality: Criticality) -> CriticalityTier:
     """Phase 14 doc §2.3 matrix. Conservative — when exposure is

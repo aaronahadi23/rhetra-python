@@ -111,6 +111,8 @@ class TestRemoteRouting:
                 "decision_id": "dec_1",
                 "ci_receipt_id": "rcpt_1",
                 "tier": "CRITICAL",
+                "api_version": "v2",
+                "schema_version": "2026-05-01",
             })
 
         client = _client_with_handler(handler)
@@ -131,6 +133,7 @@ class TestRemoteRouting:
             return httpx.Response(200, json={
                 "outcome": "ALLOW", "decision_id": "d", "ci_receipt_id": "r",
                 "tier": "HIGH",
+                "api_version": "v2", "schema_version": "2026-05-01",
             })
 
         client = _client_with_handler(handler)

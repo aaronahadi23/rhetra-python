@@ -28,11 +28,16 @@ VALID_KEY = "rhetra_org_live_" + "A" * 32
 
 def _client_returning(payload: dict[str, Any]) -> Client:
     """Build a Client whose mocked transport returns `payload` from
-    POST /v1/check. Forces remote routing so the LangGraph guard's
-    behavior is observable."""
+    POST /api/v2/check. Forces remote routing so the LangGraph guard's
+    behavior is observable.
+
+    Phase 14.2 / Slice A — auto-stamps api_version on every response.
+    """
+    from tests.conftest import stamp_v2
+    stamped = stamp_v2(payload)
     def handler(req: httpx.Request) -> httpx.Response:
-        if req.url.path == "/v1/check":
-            return httpx.Response(200, json=payload)
+        if req.url.path == "/api/v2/check":
+            return httpx.Response(200, json=stamped)
         return httpx.Response(404)
 
     transport = httpx.MockTransport(handler)

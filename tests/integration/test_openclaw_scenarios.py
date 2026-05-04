@@ -32,8 +32,11 @@ VALID_KEY = "rhetra_org_live_" + "A" * 32
 
 
 def _client_force_remote(payload: dict[str, Any], status: int = 200) -> Client:
+    # Phase 14.2 / Slice A — auto-stamps api_version on every response.
+    from tests.conftest import stamp_v2
+    stamped = stamp_v2(payload)
     def handler(req: httpx.Request) -> httpx.Response:
-        return httpx.Response(status, json=payload)
+        return httpx.Response(status, json=stamped)
     transport = httpx.MockTransport(handler)
     http = HttpClient(
         base_url="https://api.rhetra.io", api_key=VALID_KEY,
@@ -119,6 +122,7 @@ class TestOutbound:
             captured.update(json.loads(req.content.decode("utf-8")))
             return httpx.Response(200, json={
                 "outcome": "ALLOW", "decision_id": "d", "ci_receipt_id": "r",
+                "api_version": "v2", "schema_version": "2026-05-01",
             })
 
         transport = httpx.MockTransport(handler)
@@ -178,6 +182,7 @@ class TestSandboxFile:
             captured.update(json.loads(req.content.decode("utf-8")))
             return httpx.Response(200, json={
                 "outcome": "ALLOW", "decision_id": "d", "ci_receipt_id": "r",
+                "api_version": "v2", "schema_version": "2026-05-01",
             })
 
         transport = httpx.MockTransport(handler)

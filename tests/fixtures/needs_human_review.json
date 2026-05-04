@@ -1,0 +1,32 @@
+{
+  "_fixture": {
+    "name": "needs_human_review",
+    "status": 409,
+    "generated_by": "tests/fixtures/generate.test.ts",
+    "normalized": [
+      "decision_id",
+      "elapsed_ms",
+      "corpus_snapshot_hash",
+      "proof_url"
+    ]
+  },
+  "outcome": "NEEDS_HUMAN_REVIEW",
+  "decision_id": "00000000-0000-0000-0000-000000000000",
+  "ci_receipt_id": "rcpt_fixture",
+  "ci_intervention": "HARD_STOP",
+  "reason": "Disclosed PHI on a non-TPO purpose",
+  "findings": [
+    {
+      "code": "PHI_NON_TPO_DISCLOSURE",
+      "severity": "CRITICAL",
+      "message": "Disclosed PHI on a non-TPO purpose without consent",
+      "recommended_gate_action": "HARD_STOP"
+    }
+  ],
+  "context_requests": [],
+  "modifications": [],
+  "client_local_receipt_id": "lrcpt_fixture",
+  "elapsed_ms": 0,
+  "api_version": "v2",
+  "schema_version": "2026-05-01"
+}
