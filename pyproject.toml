@@ -38,6 +38,7 @@ dependencies = [
 [project.optional-dependencies]
 mcp = ["mcp>=1.0"]
 langgraph = ["langgraph>=0.2"]
+langchain = ["langchain-core>=0.3"]
 dev = [
   "pytest>=8.0",
   "pytest-asyncio>=0.23",
