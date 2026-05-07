@@ -217,6 +217,49 @@ class TestTransportFailures:
             )
         client.close()
 
+    def test_429_retries_and_succeeds(self) -> None:
+        # Audit Fix 11 (2026-05-07) — 429 should retry, not fail fast.
+        # First call returns 429, second returns ALLOW. Use retries=1
+        # for fast test runtime (default backoff would sleep ~0.25s).
+        attempts: list[int] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            attempts.append(1)
+            if len(attempts) == 1:
+                return httpx.Response(429, headers={"retry-after": "0"},
+                                       json={"error": "rate limited"})
+            return httpx.Response(200, json={
+                "outcome": "ALLOW", "decision_id": "d",
+                "api_version": "v2", "schema_version": "2026-05-01",
+            })
+
+        transport = httpx.MockTransport(handler)
+        http = HttpClient(
+            base_url="https://api.rhetra.io", api_key=VALID_KEY,
+            user_agent="t", retries=1, transport=transport,
+        )
+        client = Client(api_key=VALID_KEY, _http=http,
+                         precheck=_ForceRemotePrecheck())
+        r = client.check(
+            actor_id="x", action_type="READ", resource_type="x",
+            jurisdiction="x", domains=["x"],
+        )
+        assert r.outcome == "ALLOW"
+        assert len(attempts) == 2  # one 429, one success
+        client.close()
+
+    def test_429_exhausted_raises_unavailable(self) -> None:
+        def handler(request: httpx.Request) -> httpx.Response:
+            return httpx.Response(429, headers={"retry-after": "0"},
+                                   json={"error": "rate limited"})
+        client = _make_sync_client(handler)
+        with pytest.raises(RhetraUnavailableError):
+            client.check(
+                actor_id="x", action_type="READ", resource_type="x",
+                jurisdiction="x", domains=["x"],
+            )
+        client.close()
+
     def test_network_error_raises_unavailable(self) -> None:
         def handler(request: httpx.Request) -> httpx.Response:
             raise httpx.ConnectError("connect refused")

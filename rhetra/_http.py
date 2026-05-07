@@ -2,17 +2,18 @@
 
 Wraps httpx with:
   • Authorization header injection
-  • Connect/retry behavior (linear retry, max 2 attempts on 5xx and network
-    errors — never on 4xx; client errors are programmer-fixable, not retry-fixable)
+  • Connect/retry behavior — exponential backoff with jitter on 5xx,
+    429 (rate limit), 408 (request timeout), and network errors. The
+    Retry-After header is honored when the engine sets it. 4xx other
+    than 429/408 is programmer-fixable, not retry-fixable.
   • Status code → exception translation
-  • Timeout enforcement (default 5s connect, 10s read; configurable)
-
-The two-tier runtime in Subtask E sits on top of this module — for now
-the SDK is remote-only.
+  • Timeout enforcement (default 5s connect, 30s read; configurable)
 """
 
 from __future__ import annotations
 
+import random
+import time
 from typing import Any
 
 import httpx
@@ -22,6 +23,44 @@ from .exceptions import (
     InvalidApiKeyError,
     RhetraUnavailableError,
 )
+
+
+# ─── Retry tuning ───────────────────────────────────────────────────────────
+# Audit Fix 11 (2026-05-07) — exponential backoff with jitter,
+# capped to keep the worst-case retry budget bounded.
+
+RETRY_BASE_S = 0.25      # initial sleep before retry attempt 1
+RETRY_MAX_S = 8.0        # cap per-retry sleep so a single 429 storm can't
+                         # block the caller for minutes
+RETRY_MAX_RETRY_AFTER_S = 30.0  # cap server-supplied Retry-After
+
+
+def _parse_retry_after(value: str | None) -> float | None:
+    """Parse a Retry-After header value. Returns seconds or None.
+
+    Supports the integer-seconds form (RFC 7231 §7.1.3 most common
+    case). HTTP-date form is rare for rate-limit responses and is
+    intentionally ignored here — the caller's exponential backoff
+    handles the case where the header isn't parseable.
+    """
+    if not value:
+        return None
+    try:
+        secs = float(value)
+    except ValueError:
+        return None
+    if secs <= 0:
+        return None
+    return min(secs, RETRY_MAX_RETRY_AFTER_S)
+
+
+def _backoff_seconds(attempt: int, retry_after: float | None) -> float:
+    """Compute sleep before the next retry. Honors Retry-After when set;
+    otherwise exponential 2^attempt with jitter, capped at RETRY_MAX_S."""
+    if retry_after is not None:
+        return retry_after
+    base = min(RETRY_BASE_S * (2 ** attempt), RETRY_MAX_S)
+    return base * (0.5 + random.random())  # jitter range [0.5, 1.5)*base
 
 DEFAULT_TIMEOUT_S = 30.0
 DEFAULT_CONNECT_TIMEOUT_S = 5.0
@@ -96,11 +135,15 @@ class HttpClient:
                     raise RhetraUnavailableError(
                         f"Rhetra gateway unreachable: {e!s}", cause=e
                     ) from e
+                # Network errors get exponential backoff, no Retry-After.
+                time.sleep(_backoff_seconds(attempt, None))
                 continue
 
-            if resp.status_code >= 500:
-                # 503 + the doc's evidence-write error → distinct exception
-                # so callers can branch on retry strategy.
+            # Audit Fix 11 (2026-05-07) — retry on 5xx, 429, 408. Honor
+            # Retry-After when the engine sets it (rate limiter does;
+            # 5xx usually doesn't).
+            retryable = resp.status_code >= 500 or resp.status_code in (429, 408)
+            if retryable:
                 last_err = httpx.HTTPStatusError(
                     f"server returned {resp.status_code}",
                     request=resp.request, response=resp,
@@ -119,6 +162,8 @@ class HttpClient:
                         f"Rhetra gateway returned {resp.status_code}",
                         cause=last_err,
                     )
+                retry_after = _parse_retry_after(resp.headers.get("retry-after"))
+                time.sleep(_backoff_seconds(attempt, retry_after))
                 continue
 
             if resp.status_code == 401:
@@ -193,6 +238,8 @@ class AsyncHttpClient:
         if idempotency_key is not None:
             per_request_headers["x-rhetra-idempotency-key"] = idempotency_key
 
+        import asyncio
+
         last_err: BaseException | None = None
         for attempt in range(self._retries + 1):
             try:
@@ -205,9 +252,12 @@ class AsyncHttpClient:
                     raise RhetraUnavailableError(
                         f"Rhetra gateway unreachable: {e!s}", cause=e
                     ) from e
+                await asyncio.sleep(_backoff_seconds(attempt, None))
                 continue
 
-            if resp.status_code >= 500:
+            # Audit Fix 11 (2026-05-07) — retry on 5xx, 429, 408.
+            retryable = resp.status_code >= 500 or resp.status_code in (429, 408)
+            if retryable:
                 last_err = httpx.HTTPStatusError(
                     f"server returned {resp.status_code}",
                     request=resp.request, response=resp,
@@ -226,6 +276,8 @@ class AsyncHttpClient:
                         f"Rhetra gateway returned {resp.status_code}",
                         cause=last_err,
                     )
+                retry_after = _parse_retry_after(resp.headers.get("retry-after"))
+                await asyncio.sleep(_backoff_seconds(attempt, retry_after))
                 continue
 
             if resp.status_code == 401:
