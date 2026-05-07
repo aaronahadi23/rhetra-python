@@ -584,6 +584,81 @@ class AsyncClient:
         )
         return await self._send(req, idempotency_key=idempotency_key)
 
+    @contextlib.asynccontextmanager
+    async def guard_action(
+        self,
+        *,
+        args: dict[str, Any] | None = None,
+        idempotency_key: str | None = None,
+        **check_kwargs: Any,
+    ):
+        """Audit Fix 10 (2026-05-07) — async sibling of
+        ``Client.guard_action``. Mirrors the sync semantics exactly:
+
+        Two modes — both raise on non-approved outcomes (BLOCK,
+        DATA_GAP, NEEDS_HUMAN_REVIEW, INDETERMINATE):
+
+        **Advisory mode** (no ``args`` provided) — yields the
+        :class:`CheckResult`.
+
+        **Enforceable mode** (``args`` provided) — yields an
+        :class:`ApprovedAction`. On MODIFY, engine modifications are
+        applied to a copy of ``args`` and the result is wrapped in a
+        tracked dict. The block MUST read ``approved.args`` (e.g.
+        ``write_policy(**approved.args)``) so the SDK can confirm
+        modifications were honored. If the block exits without reading
+        ``approved.args`` on a MODIFY outcome, the SDK raises
+        :class:`RhetraMutationBypassed`.
+
+        Usage::
+
+            async with client.guard_action(
+                actor_id="agent-1",
+                action_type="WRITE",
+                resource_type="patient_record",
+                domains=["HEALTHCARE"],
+                jurisdiction="US-CO",
+                args={"patient_id": "p1", "note": "..."},
+            ) as approved:
+                await db.write(**approved.args)
+
+        Why this exists: ``rhetra.adapters.langgraph.RhetraGuard._arun``
+        and other async tool wrappers used to call sync
+        ``Client.guard_action`` from inside an async context, which
+        blocks the event loop on every check round-trip. The async
+        sibling restores non-blocking behavior.
+        """
+        result = await self.check(idempotency_key=idempotency_key, **check_kwargs)
+        result.enforce()  # raises BlockedError / DataGapError / etc.
+
+        if args is None:
+            yield result
+            return
+
+        if result.outcome == "MODIFY":
+            modified = _apply_modifications(args, list(result.modifications))
+            tracker: dict[str, bool] = {"accessed": False}
+            tracked = _TrackedArgs(modified, tracker)
+            approved = ApprovedAction(
+                decision_id=result.decision_id,
+                outcome="MODIFY",
+                args=tracked,
+                modifications=list(result.modifications),
+                decision=result,
+            )
+            yield approved
+            if not tracker["accessed"]:
+                raise RhetraMutationBypassed(result)
+        else:
+            approved = ApprovedAction(
+                decision_id=result.decision_id,
+                outcome="ALLOW",
+                args=dict(args),
+                modifications=[],
+                decision=result,
+            )
+            yield approved
+
     async def _send(
         self,
         req: CheckRequest,

@@ -360,6 +360,38 @@ class TestAsyncClient:
         await client.aclose()
         await client.aclose()  # should not raise
 
+    # ─── Audit Fix 10 (2026-05-07) — AsyncClient.guard_action ──────────────
+
+    @pytest.mark.asyncio
+    async def test_async_guard_action_advisory_yields_check_result(self) -> None:
+        async with _make_async_client(_ok_handler({"outcome": "ALLOW"})) as client:
+            async with client.guard_action(
+                actor_id="x", action_type="READ", resource_type="x",
+                jurisdiction="x", domains=["x"],
+            ) as result:
+                assert result.outcome == "ALLOW"
+
+    @pytest.mark.asyncio
+    async def test_async_guard_action_block_raises_before_yield(self) -> None:
+        async with _make_async_client(_ok_handler({"outcome": "BLOCK"})) as client:
+            with pytest.raises(BlockedError):
+                async with client.guard_action(
+                    actor_id="x", action_type="WRITE", resource_type="x",
+                    jurisdiction="x", domains=["x"],
+                ):
+                    pass  # body should never run
+
+    @pytest.mark.asyncio
+    async def test_async_guard_action_allow_with_args_yields_approved(self) -> None:
+        async with _make_async_client(_ok_handler({"outcome": "ALLOW"})) as client:
+            async with client.guard_action(
+                actor_id="x", action_type="WRITE", resource_type="x",
+                jurisdiction="x", domains=["x"],
+                args={"k": "v"},
+            ) as approved:
+                assert approved.outcome == "ALLOW"
+                assert dict(approved.args) == {"k": "v"}
+
 
 # ─── Misc ──────────────────────────────────────────────────────────────────
 
