@@ -14,7 +14,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 # ─── Wire contract version ──────────────────────────────────────────────────
 
@@ -158,6 +158,44 @@ class CheckResult(BaseModel):
     context_requests: list[ContextRequest] = Field(default_factory=list)
     modifications: list[Modification] = Field(default_factory=list)
     missing_fields: list[str] = Field(default_factory=list)
+
+    @field_validator("modifications", mode="before")
+    @classmethod
+    def _coerce_legacy_modification_strings(cls, v: Any) -> Any:
+        """Audit Fix 9 (2026-05-07) — widen modifications to tolerate
+        legacy resolver responses.
+
+        The Phase 14.2 wire contract says ``modifications`` is a list
+        of ``{field, op, reason?, value?}`` dicts. The legacy resolver
+        in rhetra-compliance still emits a ``list[str]`` on some
+        MODIFY paths (Phase 8.17.5 collapses these eventually). When
+        that happens, strict pydantic validation rejects the response
+        and the SDK can't read its own engine.
+
+        This validator runs in ``mode="before"``: it receives raw input
+        (whatever the JSON parser produced) and replaces stray strings
+        with synthetic ``Modification(field="<unknown>", op="ADVISORY",
+        reason=str(item))`` so downstream consumers see a uniform shape.
+        Real ``{field, op, ...}`` dicts pass through unchanged.
+
+        The ADVISORY op signals the wrapper origin to anyone inspecting
+        the result — there is no canonical "ADVISORY" engine op, so a
+        callsite filtering on known ops won't accidentally apply it.
+        """
+        if not isinstance(v, list):
+            return v
+        out: list[Any] = []
+        for item in v:
+            if isinstance(item, str):
+                out.append({
+                    "field": "<unknown>",
+                    "op": "ADVISORY",
+                    "reason": item,
+                    "value": None,
+                })
+            else:
+                out.append(item)
+        return out
 
     explanation: str | None = None
     reason: str | None = None

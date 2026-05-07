@@ -157,3 +157,52 @@ class TestConvenienceProperties:
     def test_needs_more_context_only_for_data_gap(self) -> None:
         assert CheckResult(outcome="DATA_GAP").needs_more_context is True
         assert CheckResult(outcome="ALLOW").needs_more_context is False
+
+
+class TestLegacyModificationStrings:
+    """Audit Fix 9 (2026-05-07) — engine sometimes returns
+    `modifications: list[str]` from the legacy resolver path. The
+    SDK must coerce stray strings into Modification objects so
+    pydantic validation does not reject the entire response.
+    """
+
+    def test_string_modifications_get_wrapped(self) -> None:
+        # Engine wire shape (legacy resolver MODIFY response):
+        payload = {
+            "outcome": "MODIFY",
+            "modifications": [
+                "[L1-REGULATORY] Establish governance structures",
+                "[L1-REGULATORY] Document policies",
+            ],
+        }
+        r = CheckResult.model_validate(payload)
+        assert r.outcome == "MODIFY"
+        assert len(r.modifications) == 2
+        assert r.modifications[0].field == "<unknown>"
+        assert r.modifications[0].op == "ADVISORY"
+        assert "Establish governance" in (r.modifications[0].reason or "")
+
+    def test_dict_modifications_pass_through(self) -> None:
+        payload = {
+            "outcome": "MODIFY",
+            "modifications": [
+                {"field": "recipient_email", "op": "REDACT_PII",
+                 "reason": "external"}
+            ],
+        }
+        r = CheckResult.model_validate(payload)
+        assert r.modifications[0].field == "recipient_email"
+        assert r.modifications[0].op == "REDACT_PII"
+
+    def test_mixed_list_handles_each_item_separately(self) -> None:
+        payload = {
+            "outcome": "MODIFY",
+            "modifications": [
+                "[L1] do this",
+                {"field": "f", "op": "SET", "value": "x"},
+            ],
+        }
+        r = CheckResult.model_validate(payload)
+        assert len(r.modifications) == 2
+        assert r.modifications[0].op == "ADVISORY"
+        assert r.modifications[1].op == "SET"
